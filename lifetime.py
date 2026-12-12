@@ -68,10 +68,15 @@ def parse_inventory(stdout: str) -> dict[str, str]:
 def inventory(cli: list[str]) -> dict[str, str]:
     try:
         result = subprocess.run(cli + ["sessions"], stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             timeout=20, check=True)
     except (OSError, subprocess.SubprocessError, UnicodeError) as e:
         raise StageError("inventory") from e
+    # The upstream CLI can fall back to an empty list with exit 0 after
+    # authentication fails. No diagnostics are safe to treat as a clean
+    # inventory signal; discard their contents rather than returning them.
+    if result.stderr.strip():
+        raise StageError("inventory-unverified")
     return parse_inventory(result.stdout)
 
 def identify(cli: list[str], path: Path, record: dict) -> None:

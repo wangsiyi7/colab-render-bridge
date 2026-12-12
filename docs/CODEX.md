@@ -13,7 +13,7 @@ sh scripts/install-codex.sh
 codex mcp list
 ```
 
-如果已经克隆，先更新仓库，再运行脚本。注册名为 `colab_render`，不覆盖已有同名配置。重新打开同一环境中的 Codex，发一句：
+如果已经克隆，先更新仓库，再运行脚本。单独安装的 `colab_render_cloud` 仍指向原来的本地 checkout：更新 marketplace 不会自动更新它。请在本机用 `codex mcp get colab_render_cloud` 找到启动用的 checkout，在那里更新源码并重新打开 Codex；不要把本机配置或凭证内容发到聊天。注册名为 `colab_render`，不覆盖已有同名配置。重新打开同一环境中的 Codex，发一句：
 
 > 用 colab_render 的 render_preview 生成 256px 的 jade 小样，再用 get_preview_image 返回 PNG 和 SHA-256。
 

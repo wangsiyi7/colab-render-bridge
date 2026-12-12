@@ -2,6 +2,7 @@ import os
 import json
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -111,6 +112,26 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(bridge.recover()["status"], "invalid-cleanup-record")
             run.assert_not_called()
         self.assertTrue(pending.exists())
+
+    def test_empty_stdout_with_auth_error_preserves_pending_and_blocks_next_job(self):
+        self.cloud()
+        sid = "render-" + "5"*32
+        pending = self.root / ".pending-colab-session"
+        original = {"session": sid, "auth": "adc", "stop_ack": True, "endpoint": "m-bridge"}
+        bridge.lifetime.save(pending, original)
+        diagnostic = "Application Default Credentials missing: private diagnostic sentinel"
+        response = subprocess.CompletedProcess([], 0, bridge.lifetime.EMPTY + "\n", diagnostic)
+        with patch.object(bridge.lifetime.subprocess, "run", return_value=response) as cli:
+            failure = bridge.recover()
+            self.assertEqual(failure, {"status": "cleanup-unconfirmed", "cleanup_session": sid})
+            self.assertEqual(bridge.lifetime.load(pending, "adc"), original)
+            self.assertEqual(bridge.render_once(256, 25, "jade")["status"], "cleanup-required")
+            self.assertEqual([c.args[0][-1] for c in cli.call_args_list], ["sessions", "sessions"])
+        clean_response = subprocess.CompletedProcess([], 0, bridge.lifetime.EMPTY + "\n", "")
+        with patch.object(bridge.lifetime.subprocess, "run", return_value=clean_response) as cli:
+            self.assertEqual(bridge.recover()["status"], "released")
+            cli.assert_called_once()
+        self.assertFalse(pending.exists())
 
     def test_inventory_shape_fail_closed(self):
         parse = bridge.lifetime.parse_inventory

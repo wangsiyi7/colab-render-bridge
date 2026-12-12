@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+.venv/
+*.sqlite*
+*.pem
+*.key
+token.json
+sessions.json
+application_default_credentials.json
+credentials*.json
+outputs/
+*.png
+*.mp4

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "colab_render": {
+      "type": "stdio",
+      "command": "uv",
+      "cwd": "${PLUGIN_ROOT}",
+      "args": ["run", "--no-project", "--with", "mcp==1.29.0", "python", "${PLUGIN_ROOT}/server.py"],
+      "env": {"RENDER_BACKEND": "local", "RENDER_ALLOW_COLAB": "0"}
+    }
+  }
+}

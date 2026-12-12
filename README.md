@@ -6,7 +6,7 @@
 
 **让 AI 调用 Blender 无头渲染，并取回可验证的 PNG。** 默认在本地运行；需要云端算力时，可显式切换到 Google 官方 Colab CLI 后端。渲染完成后返回尺寸、文件大小与 SHA-256 回执。
 
-[一句话部署](#一句话部署) · [快速开始](#快速开始) · [预览与架构](#预览与架构) · [完整部署文档](docs/SETUP.md)
+[一句话部署](#一句话部署) · [快速开始](#快速开始) · [预览与架构](#预览与架构) · [安装 Codex 工具 / 插件](docs/CODEX.md) · [完整部署文档](docs/SETUP.md)
 
 ## 一句话部署
 
@@ -34,11 +34,10 @@ python3 -m venv .venv
 .venv/bin/python bridge.py --size 256 --angle 25 --palette jade
 ```
 
-默认输出到 `~/.colab-render-bridge/`。Codex 中可注册本地 MCP：
+默认输出到 `~/.colab-render-bridge/`。如需在 Codex 中使用，安装 `uv` 和 Blender 后二选一：
 
-```bash
-codex mcp add colab_render -- "$PWD/.venv/bin/python" "$PWD/server.py"
-```
+- **装为 MCP 工具：** 在仓库运行 `sh scripts/install-codex.sh`。
+- **装为 Codex 插件：** 添加 GitHub marketplace，再安装 `colab-render-bridge@colab-render-tools`。命令和 Windows / WSL 说明见 [Codex 安装指南](docs/CODEX.md)。
 
 在客户端调用 `render_preview` 获取回执，再用回执 ID 调用 `get_preview_image` 取图。其他支持 MCP stdio 的客户端可复用同一入口。ChatGPT Work 的远程 MCP 或安全隧道设置见[部署文档](docs/SETUP.md#接入-codex-与其他客户端)。
 

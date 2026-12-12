@@ -21,7 +21,7 @@ async def main():
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 names = {t.name for t in (await session.list_tools()).tools}
-                assert names == {"render_preview", "get_preview_image"}, names
+                assert names == {"render_preview", "get_preview_image", "recover_render_runtime"}, names
                 result = await session.call_tool("render_preview", {"size": 256, "palette": "amber"})
                 assert not result.isError, result
                 receipt = json.loads(result.content[0].text)

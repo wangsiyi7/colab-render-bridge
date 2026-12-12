@@ -10,19 +10,20 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 import threading
 from uuid import uuid4
+
+import lifetime
+from lifetime import StageError
 
 SCENE = Path(__file__).resolve().with_name("render_scene.py")
 ALLOWED = {"jade", "amber", "violet"}
 GPU = {"T4", "L4", "G4", "A100", "H100"}
 LOCK = threading.Lock()
 PNG = b"\x89PNG\r\n\x1a\n"
-
-class StageError(RuntimeError):
-    pass
 
 def run(args: list[str], stage: str, timeout: int) -> None:
     try:
@@ -47,7 +48,7 @@ def host_lock(root: Path):
             return
         yield True
 
-def remote_job(path: Path, name: str, tmp: Path, size: int, angle: int, palette: str, gpu: str) -> str:
+def remote_job(path: Path, name: str, tmp: Path, size: int, angle: int, palette: str, gpu: str, pending: Path, record: dict) -> str:
     cli = cli_prefix()
     remote = f"/content/{name}.png"
     scene_code = repr(SCENE.read_text(encoding="utf-8"))
@@ -70,18 +71,16 @@ def remote_job(path: Path, name: str, tmp: Path, size: int, angle: int, palette:
     step = "ok"
     try:
         run(cli + ["new", *target] + (["--gpu", gpu] if gpu else []), "allocate", 120)
+        lifetime.identify(cli, pending, record)
         run(cli + ["exec", *target, "--timeout", "240", "-f", str(worker)], "render", 425)
         run(cli + ["download", *target, remote, str(path)], "download", 45)
     except StageError as err:
         step = str(err)
     finally:
-        try:
-            run(cli + ["stop", *target], "stop", 45)
-        except StageError:
-            return f"cleanup-unconfirmed:{step}"
-    return step
+        closed = lifetime.release(cli, pending, record, run)
+    return step if closed else f"cleanup-unconfirmed:{step}"
 
-def render(size: int = 256, angle: int = 25, palette: str = "jade") -> dict:
+def validate(size: int, angle: int, palette: str) -> str:
     if type(size) is not int or size not in (256, 512, 768):
         raise ValueError("size must be 256, 512, or 768")
     if type(angle) is not int or not 0 <= angle <= 359:
@@ -98,20 +97,73 @@ def render(size: int = 256, angle: int = 25, palette: str = "jade") -> dict:
         raise ValueError("Official Colab CLI not installed on host")
     if mode == "colab":
         cli_prefix()
+    return mode
+
+def output_root() -> Path:
+    root = Path(os.getenv("RENDER_OUTPUT_DIR", str(Path.home() / ".colab-render-bridge"))).expanduser().resolve()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return root
+
+def render(size: int = 256, angle: int = 25, palette: str = "jade") -> dict:
+    if validate(size, angle, palette) != "colab":
+        return render_once(size, angle, palette)
+    # A client exit or cancellation must not also kill the runtime's cleanup worker.
+    # There is no promise if the entire execution host is abruptly terminated.
+    root = output_root()
+    with tempfile.TemporaryFile(dir=root, mode="w+b") as result:
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
+            "--_worker", "--size", str(size), "--angle", str(angle), "--palette", palette],
+            stdin=subprocess.DEVNULL, stdout=result, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        try:
+            child.wait(timeout=900)
+        except subprocess.TimeoutExpired:
+            return {"status": "worker-still-running", "cleanup": "not-yet-confirmed"}
+        result.seek(0)
+        try:
+            return json.loads(result.read())
+        except (ValueError, UnicodeError):
+            return {"status": "worker-interrupted", "cleanup": "not-yet-confirmed"}
+
+def recover() -> dict:
+    if os.getenv("RENDER_ALLOW_COLAB") != "1" or os.getenv("RENDER_BACKEND") != "colab":
+        return {"status": "colab-disabled"}
+    if not shutil.which("colab"):
+        return {"status": "colab-cli-missing"}
+    root = output_root()
+    with host_lock(root) as acquired:
+        pending = root / ".pending-colab-session"
+        if not acquired:
+            return {"status": "busy"}
+        if not pending.exists():
+            return {"status": "no-pending-runtime"}
+        cli = cli_prefix()
+        try:
+            record = lifetime.load(pending, cli[-1])
+        except (OSError, ValueError, TypeError):
+            return {"status": "invalid-cleanup-record"}
+        if lifetime.release(cli, pending, record, run):
+            lifetime.clear(pending)
+            return {"status": "released", "cleanup_session": record["session"]}
+        return {"status": "cleanup-unconfirmed", "cleanup_session": record["session"]}
+
+def render_once(size: int, angle: int, palette: str) -> dict:
+    mode = validate(size, angle, palette)
+    gpu = os.getenv("RENDER_COLAB_GPU", "")
     if not LOCK.acquire(blocking=False):
         return {"status": "busy"}
     try:
-        root = Path(os.getenv("RENDER_OUTPUT_DIR", str(Path.home() / ".colab-render-bridge"))).expanduser().resolve()
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        root = output_root()
         with host_lock(root) as acquired:
             if not acquired:
                 return {"status": "busy"}
             pending = root / ".pending-colab-session"
             if mode == "colab" and pending.exists():
-                prior = pending.read_text(encoding="utf-8").strip()
-                if not re.fullmatch(r"render-[0-9a-f]{32}", prior):
+                try:
+                    prior = lifetime.load(pending, cli_prefix()[-1])
+                except (OSError, ValueError, TypeError):
                     return {"status": "invalid-cleanup-record"}
-                return {"status": "cleanup-required", "cleanup_session": prior}
+                return {"status": "cleanup-required", "cleanup_session": prior["session"]}
             ident = uuid4().hex
             session = f"render-{ident}"
             with tempfile.TemporaryDirectory(prefix=".stage-", dir=root) as directory:
@@ -126,11 +178,14 @@ def render(size: int = 256, angle: int = 25, palette: str = "jade") -> dict:
                     except StageError as err:
                         status = str(err)
                 else:
-                    pending.write_text(session + "\n", encoding="utf-8")
-                    status = remote_job(png, session, tmp, size, angle, palette, gpu)
+                    record = {"session": session, "auth": cli_prefix()[-1], "endpoint": None, "stop_ack": False}
+                    lifetime.save(pending, record)
+                    status = remote_job(png, session, tmp, size, angle, palette, gpu, pending, record)
                     if not status.startswith("cleanup-unconfirmed:"):
-                        pending.unlink()
+                        lifetime.clear(pending)
                 receipt = {"id": ident, "backend": mode, "status": status}
+                if mode == "colab":
+                    receipt["cleanup"] = "unconfirmed" if status.startswith("cleanup-unconfirmed:") else "released"
                 if status.startswith("cleanup-unconfirmed:"):
                     receipt["cleanup_session"] = session
                 if status == "ok" or status == "cleanup-unconfirmed:ok":
@@ -167,10 +222,12 @@ def main() -> int:
     p.add_argument("--size", type=int, default=256)
     p.add_argument("--angle", type=int, default=25)
     p.add_argument("--palette", choices=sorted(ALLOWED), default="jade")
+    p.add_argument("--recover", action="store_true", help="Retry cleanup of only the bridge’s recorded runtime")
+    p.add_argument("--_worker", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
-    receipt = render(args.size, args.angle, args.palette)
+    receipt = recover() if args.recover else (render_once if args._worker else render)(args.size, args.angle, args.palette)
     print(json.dumps(receipt, ensure_ascii=False))
-    return 0 if receipt["status"] == "ok" else 1
+    return 0 if receipt["status"] in {"ok", "released", "no-pending-runtime"} else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())

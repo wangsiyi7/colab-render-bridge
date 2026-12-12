@@ -54,14 +54,16 @@ codex mcp list
 
 安装开关允许在缺少 Blender 的运行时尝试安装系统包，需要运行时允许安装并能访问软件仓库。只有 CPU 渲染、取回 PNG 和清理都验证通过后，再考虑用 `RENDER_COLAB_GPU=T4` 试 GPU。GPU 可用性、CUDA 支持与费用取决于运行时和账户；本项目不提供 CU 硬上限或永久在线承诺。[Colab 运行时限制](https://research.google.com/colaboratory/faq.html)
 
-如果返回 `cleanup-unconfirmed` 或 `cleanup-required`，桥会暂停申请新云任务。用同一个认证方式核对 `colab sessions`，必要时执行 `colab stop -s <回执中的会话名>`。确认资源释放后再删除输出目录中的 `.pending-colab-session`。
+云端状态 `ok` 要求：产物已通过检查，官方 CLI 已确认停止，随后 `colab sessions` 也确认它已退出活动列表。只停止 Blender 或断开 MCP 不算结束。桥不会使用 `colab stop --all`。
+
+如果返回 `cleanup-unconfirmed` 或 `cleanup-required`，先用同一宿主、同一 Google 账户调用 `recover_render_runtime`，或在云端配置不变的终端运行 `python bridge.py --recover`。在确认前桥不会发起新的云任务。若主机断电、网络中断或分配超时后未取得会话身份，远端不能承诺立即停止；用 Colab 的「管理会话」核实，发现本次会话还在就终止该会话。不要把“列表不可用”视为已释放。
 
 ## 验证状态
 
 | 检查项 | v0.1 状态 |
 | --- | --- |
 | 本地 CPU：MCP 发起渲染、取回 PNG 并比对 SHA-256 | **已通过**（Linux / Blender 4.3.2） |
-| 参数校验、锁、失败清理与未确认释放时阻止重复申请 | **7 项离线测试通过** |
+| 参数校验、锁、失败清理与未确认释放时阻止重复申请 | **11 项离线测试通过** |
 | 真实 Colab 账户：CPU、GPU、计费与会话释放 | **待授权实测** |
 | Codex / Astra 实际注册及 ChatGPT Work 私有远程接入 | **待配置验证** |
 

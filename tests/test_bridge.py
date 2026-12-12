@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -46,29 +47,78 @@ class BridgeTests(unittest.TestCase):
                 bridge.render()
             run.assert_not_called()
 
-    def test_colab_failure_releases(self):
+    def cloud(self):
         os.environ.update(RENDER_BACKEND="colab", RENDER_ALLOW_COLAB="1")
+        self.addCleanup(patch.stopall)
+        patch.object(bridge.shutil, "which", return_value="/bin/colab").start()
+        patch.object(bridge.lifetime.time, "sleep").start()
+
+    def test_colab_failure_releases_and_confirms(self):
+        self.cloud()
+        names = {}
         def fail_render(args, stage, timeout):
             self.assertEqual(args[1:3], ["--auth", "adc"])
+            if stage == "allocate":
+                names["assigned"] = args[5]
             if stage == "render":
                 raise bridge.StageError(stage)
-        with patch.object(bridge.shutil, "which", return_value="/bin/colab"), patch.object(bridge, "run", side_effect=fail_render) as run:
-            self.assertEqual(bridge.render()["status"], "render")
-            self.assertEqual([c.args[1] for c in run.call_args_list], ["allocate", "render", "stop"])
-            self.assertFalse((self.root / ".pending-colab-session").exists())
+            if stage == "stop":
+                self.assertEqual(args[-1], "m-bridge-only")
+        reads = iter((lambda: {"m-bridge-only": names["assigned"], "m-other": "?"}, lambda: {"m-other": "?"}))
+        with patch.object(bridge.lifetime, "inventory", side_effect=lambda _: next(reads)()), patch.object(bridge, "run", side_effect=fail_render) as run:
+            result = bridge.render_once(256, 25, "jade")
+        self.assertEqual(result["status"], "render")
+        self.assertEqual(result["cleanup"], "released")
+        self.assertEqual([c.args[1] for c in run.call_args_list], ["allocate", "render", "stop"])
+        self.assertFalse((self.root / ".pending-colab-session").exists())
 
     def test_missing_cleanup_blocks_next_paid_job(self):
-        os.environ.update(RENDER_BACKEND="colab", RENDER_ALLOW_COLAB="1")
+        self.cloud()
+        names = {}
         def stop_error(args, stage, timeout):
+            if stage == "allocate":
+                names["assigned"] = args[5]
             if stage == "stop":
                 raise bridge.StageError(stage)
-        with patch.object(bridge.shutil, "which", return_value="/bin/colab"), patch.object(bridge, "run", side_effect=stop_error) as run:
-            first = bridge.render()
-            second = bridge.render()
-            self.assertEqual(first["status"], "cleanup-unconfirmed:ok")
-            self.assertEqual(second["cleanup_session"], first["cleanup_session"])
-            self.assertEqual(second["status"], "cleanup-required")
-            self.assertEqual(run.call_count, 4)
+        with patch.object(bridge.lifetime, "inventory", side_effect=lambda _: {"m-bridge": names["assigned"]}), patch.object(bridge, "run", side_effect=stop_error) as run:
+            first = bridge.render_once(256, 25, "jade")
+            second = bridge.render_once(256, 25, "jade")
+        self.assertEqual(first["status"], "cleanup-unconfirmed:ok")
+        self.assertEqual(second["cleanup_session"], first["cleanup_session"])
+        self.assertEqual(second["status"], "cleanup-required")
+        self.assertEqual(run.call_count, 5)
+
+    def test_stop_ack_followed_by_inventory_failure_is_not_success(self):
+        self.cloud()
+        sid = "render-" + "3"*32
+        pending = self.root / ".pending-colab-session"
+        bridge.lifetime.save(pending, {"session": sid, "auth": "adc", "stop_ack": False, "endpoint": "m-bridge"})
+        with patch.object(bridge, "run") as run, patch.object(bridge.lifetime, "inventory", side_effect=bridge.StageError("inventory")):
+            self.assertEqual(bridge.recover()["status"], "cleanup-unconfirmed")
+            self.assertTrue(pending.exists())
+            self.assertTrue(json.loads(pending.read_text())["stop_ack"])
+            run.assert_called_once()
+        with patch.object(bridge, "run") as run, patch.object(bridge.lifetime, "inventory", return_value={"m-other":"?"}):
+            self.assertEqual(bridge.recover()["status"], "released")
+            self.assertFalse(pending.exists())
+            run.assert_not_called()
+
+    def test_auth_mode_mismatch_does_not_stop_anything(self):
+        self.cloud()
+        pending = self.root / ".pending-colab-session"
+        bridge.lifetime.save(pending, {"session": "render-"+"a"*32, "auth": "oauth2", "stop_ack": False, "endpoint": "m-x"})
+        with patch.object(bridge, "run") as run:
+            self.assertEqual(bridge.recover()["status"], "invalid-cleanup-record")
+            run.assert_not_called()
+        self.assertTrue(pending.exists())
+
+    def test_inventory_shape_fail_closed(self):
+        parse = bridge.lifetime.parse_inventory
+        self.assertEqual(parse(bridge.lifetime.EMPTY), {})
+        self.assertEqual(parse("[?] m-runtime | Hardware: CPU | Shape: Standard | Variant: DEFAULT"), {"m-runtime":"?"})
+        for value in ("", "permission denied", "[colab] No active sessions.", "[?] --all | Hardware: CPU | Shape: Standard | Variant: DEFAULT"):
+            with self.assertRaises(bridge.StageError):
+                parse(value)
 
     def test_host_lock(self):
         with bridge.host_lock(self.root):

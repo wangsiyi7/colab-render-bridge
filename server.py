@@ -3,7 +3,7 @@ import json
 from typing import Literal
 
 from mcp.server.fastmcp import FastMCP, Image
-from bridge import artifact, render
+from bridge import artifact, recover, render
 
 mcp = FastMCP("Colab Render Bridge")
 
@@ -20,6 +20,11 @@ def get_preview_image(id: str) -> Image:
     if data is None:
         raise ValueError("Render not found")
     return Image(data=data, format="png")
+
+@mcp.tool()
+def recover_render_runtime() -> str:
+    """Retry release of the pending Colab runtime created by this bridge; never stops unrelated sessions."""
+    return json.dumps(recover(), ensure_ascii=False)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

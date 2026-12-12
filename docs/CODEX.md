@@ -42,6 +42,8 @@ sh scripts/install-codex.sh --colab
 codex mcp list
 ```
 
-此入口注册 `colab_render_cloud`，需要可读的 Google ADC 文件（默认用户 ADC 路径，或宿主显式设置的 `GOOGLE_APPLICATION_CREDENTIALS`）。只把路径写入本地 Codex 配置，不读取或复制凭证内容。无需 GPU，默认按任务启动 CPU，并在取回文件后释放会话。首次可能在临时运行时安装 Blender。Colab 额度和使用条件由 Google 管理。
+此入口注册 `colab_render_cloud`，需要可读的 Google ADC 文件（默认用户 ADC 路径，或宿主显式设置的 `GOOGLE_APPLICATION_CREDENTIALS`）。只把路径写入本地 Codex 配置，不读取或复制凭证内容。无需 GPU，默认按任务启动 CPU，取回文件后停止并复核会话已释放。首次可能在临时运行时安装 Blender。Colab 额度和使用条件由 Google 管理。
+
+如果任务返回 `cleanup-unconfirmed` 或 `cleanup-required`，先调用同一工具上的 `recover_render_runtime`。它只处理桥记录的会话，绝不会停掉其他 Notebook。客户端中断时，独立任务进程会继续；宿主崩溃或长期断网时，必须恢复连接后再确认清理。
 
 **已验证：** Colab CPU Notebook 的渲染、下载原件与会话释放；Linux 上 Codex 的 MCP 注册及本地插件发现/加载，并可用打包后的 MCP 真实渲染。**未验证：** Windows 原生插件启动、通过 Codex 使用你的 Colab ADC（需要另行授权和实测）。这个本地插件也不等于 ChatGPT Work 的托管远程插件。

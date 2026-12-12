@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "colab-render-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Render a bounded Blender preview and retrieve the image and checksum.",
   "homepage": "https://github.com/wangsiyi7/colab-render-bridge",
   "repository": "https://github.com/wangsiyi7/colab-render-bridge",

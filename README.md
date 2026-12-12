@@ -18,6 +18,10 @@
 
 [打开独立纯文本指令](AI-DEPLOY.txt) · [查看手动安装与授权](docs/SETUP.md)
 
+## 在 Google Colab 直接渲染
+
+[在 Colab 打开 CPU 小样](https://colab.research.google.com/github/wangsiyi7/colab-render-bridge/blob/main/notebooks/colab-cpu-preview.ipynb)。保持运行时为 CPU，运行安装和渲染两格。看到 256 × 256 PNG 和 SHA-256 后，运行下载格。不需要自建服务器、启动 GPU、挂载 Drive 或传递凭证。
+
 ## 快速开始
 
 **环境：** Python 3.10+、Blender、Linux / macOS；Windows 使用 WSL。以下步骤只执行本地渲染，不启动 Colab。

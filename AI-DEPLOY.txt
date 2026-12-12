@@ -1,0 +1,1 @@
+请从 https://github.com/wangsiyi7/colab-render-bridge 部署 Colab Render Bridge：在可用的 Linux、macOS 或 WSL 中按 README 安装并先跑本地 MCP 冒烟测试，返回渲染 PNG、SHA-256 和测试结果；如果支持 MCP stdio，再帮我注册工具；没有终端时给我当前平台的可复制命令；默认不启用 Colab、不申请 GPU、不索取凭证。
